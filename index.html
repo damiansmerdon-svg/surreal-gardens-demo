@@ -64,6 +64,12 @@ button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--ac
 #cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
 #view{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
 #bar.away{display:none!important}
+#loc{position:absolute;inset:0;z-index:5;pointer-events:none}
+#loc img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.45}
+#loc .p{position:absolute;left:0;right:0;bottom:0;padding:26px 16px calc(14px + env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(6,8,5,.86) 40%);display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;pointer-events:auto}
+#loc .p div{flex:1 1 100%;font-size:14px;line-height:1.35;text-align:center;color:#eef2e6}
+#loc .p button{padding:11px 18px;font-size:15px}
+#locOk{background:var(--accent);color:#10140c;border-color:transparent;font-weight:600}
 #stop{display:none!important;position:absolute;top:0;left:0;right:0;padding-top:calc(10px + env(safe-area-inset-top));display:flex;justify-content:space-between;align-items:flex-start;gap:10px;pointer-events:none}
 #stop h2{font-family:var(--display);font-weight:400;font-size:20px;margin:0;text-shadow:0 1px 6px rgba(0,0,0,.8)}
 #hint{font-size:13px;margin-top:2px;text-shadow:0 1px 4px rgba(0,0,0,.9);opacity:.92;max-width:40ch}
@@ -129,9 +135,11 @@ button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--ac
     <button id="bMoth">Moth</button>
     <label>Size <input id="scale" type="range" min="0.5" max="1.5" step="0.05" value="1"></label>
     <button id="bMap">Map</button>
+    <button id="bLoc" hidden>Line up</button>
     <button id="bHide">Hide</button>
     <span id="fps" style="font-size:11px;opacity:.55;align-self:center"></span>
   </div>
+  <div id="loc" hidden><img id="locImg" alt=""><div class="p"><div>Stand on the stepping stone and move your phone until the see-through picture sits over the real view. Then tap Lock.</div><button id="locOk">Lock</button><button id="locSkip">Skip</button></div></div>
   <div id="note" hidden><div id="noteText"></div><button id="noteOk">OK</button></div>
   <div id="load"><div><div class="t">The mushroom path</div><div class="m" id="loadMsg">Loading the wetland and the fungi…</div><div class="bar"><i id="loadBar"></i></div><div class="err" id="loadErr" hidden></div></div></div>
 </section>

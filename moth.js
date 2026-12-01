@@ -32,19 +32,24 @@ export async function createMoth({ scene, bin, camera, world: W, EYE }) {
   const sky = () => { const a = Math.random() * 6.283; return new THREE.Vector3(Math.sin(a) * 42, 13 + Math.random() * 7, Math.cos(a) * 42); };
   // one candidate flight is tried per frame, so finding a clear way in or out never holds the picture up
   const LIFTS = [1.5, 3, 5, 8], SIDES = [0, 2.5, -2.5, 5, -5], pick = a => a[Math.floor(Math.random() * a.length)];
+  // the air the moth is using, for the other fliers to keep out of; and theirs, for it
+  const mine = () => mode === 'in' || mode === 'out' ? { pts: curve.pts, r: 1.7 } : mode === 'hover' ? { pts: [hoverP], r: 1.9 } : null; mine.who = 'moth'; W.fliers.push(mine);
+  const others = () => { const out = []; for (const f of W.fliers) { if (f === mine) continue; const a = f(); if (a) out.push(a); } return out; };
   async function plan() { busy = true; try { await dress(VARIANTS[(visits + Math.floor(Math.random() * 2)) % 4]); mode = 'seek'; tries = 0; } finally { busy = false; } }
   function seek(time) { camera.getWorldDirection(camDir); const base = Math.atan2(camDir.x, camDir.z), k = tries++;
     const a = base + (Math.random() - 0.5) * (0.6 + k * 0.1), r = 2.7 + Math.random() * 1.4; hoverP.set(Math.sin(a) * r, EYE + 0.15 + Math.random() * 0.75, Math.cos(a) * r);
-    if (W.hit(hoverP, 1.1) >= 0) return; const c = W.flight(sky(), hoverP, { r: 0.9, cam: 2.2, far: true, midAt: 0.8, lifts: [pick(LIFTS)], sides: [pick(SIDES)] }); if (!c) { if (tries > 400) { mode = 'away'; next = time + 10; } return; }
+    if (W.hit(hoverP, 1.1) >= 0 || W.inLane(hoverP)) return; const avoid = others(); for (const a of avoid) for (const q of a.pts) if (q.distanceTo(hoverP) < a.r + 0.6) return;
+    const c = W.flight(sky(), hoverP, { r: 0.9, cam: 2.2, far: true, midAt: 0.8, lifts: [pick(LIFTS)], sides: [pick(SIDES)], avoid }); if (!c) { if (tries > 400) { mode = 'away'; next = time + 10; } return; }
     curve = c; u = 0; mode = 'in'; curve.getPointAt(0, root.position); curve.getTangentAt(0, fwd); fwd.y = 0; basisQuat(fwd, Y, q); lvl = 1.02; root.visible = true; visits++; play('Moth_Fly', 0); }
-  function leave() { const c = W.flight(hoverP, sky(), { r: 0.9, cam: 2.2, midAt: 0.25, lifts: [pick(LIFTS)], sides: [pick(SIDES)] }); if (c) { curve = c; u = 0; mode = 'out'; play('Moth_Fly', 0.8); } }
+  function leave() { const c = W.flight(hoverP, sky(), { r: 0.9, cam: 2.2, midAt: 0.25, lifts: [pick(LIFTS)], sides: [pick(SIDES)], avoid: others() }); if (c) { curve = c; u = 0; mode = 'out'; play('Moth_Fly', 0.8); } }
   return {
     get visible() { return root.visible; }, get busyNow() { return busy || mode !== 'away'; }, root,
     visit(time) { next = time; },
     reset() { if (mode === 'seek') tries = 1e9; mode = 'away'; root.visible = false; next = 46; },
     clash() { return root.visible ? W.hit(root.position, 0.6) : -1; },
     update(dt, time) {
-      if (mode === 'away') { if (time > next && !busy) plan(); return; }
+      if (W.hold) { if (mode === 'seek') { mode = 'away'; next = time + 12; } else if (mode === 'hover') t = Math.min(t, 0); }      // the serpent has the air
+      if (mode === 'away') { if (time > next && !busy && !W.hold) plan(); return; }
       if (mode === 'seek') { seek(time); if (mode !== 'in') return; }
       mixer.update(dt);
       if (mode === 'in' || mode === 'out') { const L = curve.len, done = u * L, left = (1 - u) * L, sp = mode === 'in' ? 1.0 + 6.5 * smooth(0, 7, left) : 1.0 + 7.5 * smooth(0, 6, done);

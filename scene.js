@@ -55,9 +55,9 @@ export async function start() {
     for (let i = 0; i < t.length; i += 1 << 20) { const s = atob(t.slice(i, i + (1 << 20))); for (let k = 0; k < s.length; k++) out[o++] = s.charCodeAt(k); }
     t = null; return out;
   };
-  let lay, meta, panoSmall;
+  let lay, meta, panoSmall, walkMask;
   try {
-    [lay, meta, panoSmall] = await Promise.all([fetch('fungi_layout.json').then(r => r.json()), fetch('fungi_meta.json').then(r => r.json()), new THREE.TextureLoader().loadAsync('adelaide360_small.jpg')]);
+    [lay, meta, walkMask, panoSmall] = await Promise.all([fetch('fungi_layout.json').then(r => r.json()), fetch('fungi_meta.json').then(r => r.json()), fetch('ground_walk.json').then(r => r.json()).catch(() => null), new THREE.TextureLoader().loadAsync('adelaide360_small.jpg')]);
   } catch (e) { fail('The scene could not load.', e); return null; }
   const names = [...new Set(lay.items.map(q => q.species))];
   const loader = new GLTFLoader(), gltfs = {};
@@ -122,11 +122,13 @@ export async function start() {
   // the serpent: up from behind the boardwalk, over the pond to you, and back (it loads after the fungi, so the scene never waits for it)
   let serpent = null, nextSerpent = 75;
   createSerpent({ scene, bin, EYE }).then(s => { serpent = s; if (QS.get('serpent')) { s.start(+QS.get('serpent')); } }).catch(e => { console.warn('serpent', e); });
-  const world = createWorld(fungi, EYE);
+  const world = createWorld(fungi, EYE, walkMask);
+  // the fish's air is theirs: no glider or moth flies into it. (The serpent is kept apart by time instead: see buttons().)
+  if (fish.length) { planFish(-1e5); for (const o of fish) world.addLane(o.curve.getSpacedPoints(180).filter(p => p.y > 0), 1.0); }
   let bugs = null; createBugs({ scene, bin, camera, fungi, world }).then(b => { bugs = b; }).catch(e => { console.warn('bugs', e); });
   let moth = null; createMoth({ scene, bin, camera, world, EYE }).then(m => { moth = m; if (QS.get('moth')) m.visit(0); }).catch(e => { console.warn('moth', e); });
   let time = 0, paused = false, nextFish = 12, nextWave = 34;
-  function restart() { time = 0; fungi.forEach(s => s.hide()); fish.forEach(o => { o.f.visible = false; }); spores.clear(); cloud.clear(); nextFish = 12; nextWave = 34; nextSerpent = 75; if (serpent) serpent.stop(); if (bugs) bugs.reset(); if (moth) moth.reset(); }
+  function restart() { time = 0; fungi.forEach(s => s.hide()); fish.forEach(o => { o.f.visible = false; }); spores.clear(); cloud.clear(); nextFish = 12; nextWave = 34; nextSerpent = 75; wantFish = wantSerpent = false; fishOn = 0; if (serpent) serpent.stop(); if (bugs) bugs.reset(); if (moth) moth.reset(); }
   restart();
 
   // ---------- looking around ----------
@@ -203,25 +205,43 @@ export async function start() {
     if (m === 'pano') stopCamera();
     mode = m; if (m === 'cam') { ori.locked = false; ori.n = 0; ori.s = 0; ori.c = 0; headingNudge = 0; }      // north is found afresh each time the camera view opens
     scene.background = m === 'pano' ? panoTex : null;
-    $('mPano').classList.toggle('on', m === 'pano'); $('mCam').classList.toggle('on', m === 'cam');
+    $('mPano').classList.toggle('on', m === 'pano'); $('mCam').classList.toggle('on', m === 'cam'); $('bLoc').hidden = m !== 'cam';
+    if (m === 'cam') setTimeout(() => { if (mode === 'cam' && ori.on && !locating) locate(); }, 500); else if (locating) locDone(false);
     $('hint').textContent = HINT[m]();
     if (m === 'cam' && !ori.on) setTimeout(() => { if (!ori.on && mode === 'cam') { $('hint').textContent = HINT.cam(); note('Phone motion is not available, so the fungi will not follow your phone. Drag to look around.'); } }, 1500);
   }
+  // ---------- lining up with the place (Damian, 1 Dec 2026: his start images, see-through, "to set the positioning") ----------
+  // His photo from the stepping stone is laid see-through over the live camera. When the two sit on top of each other the phone is
+  // pointing exactly where the photo was taken (measured against the 360 photo: both look along the stones, bearing 225), so Lock sets
+  // the heading from that instead of from the compass, and the show starts again from there.
+  const LOC = { portrait: ['locator_portrait.jpg', 225.0], landscape: ['locator_landscape.jpg', 225.0] }; let locating = false, locBearing = 225;
+  function locPick() { const k = innerWidth < innerHeight ? 'portrait' : 'landscape'; locBearing = LOC[k][1]; if (!$('locImg').src.endsWith(LOC[k][0])) $('locImg').src = LOC[k][0]; }
+  function locate() { locating = true; locPick(); $('loc').hidden = false; $('bar').classList.add('away'); canvas.style.visibility = 'hidden'; }
+  function locDone(lock) {
+    if (lock && ori.on) { deviceQuat(qR); vR.set(0, 0, -1).applyQuaternion(qR); if (Math.hypot(vR.x, vR.z) > 0.2) { headingNudge += Math.atan2(vR.x, -vR.z) - THREE.MathUtils.degToRad(locBearing); ori.locked = true; } }
+    locating = false; $('loc').hidden = true; $('bar').classList.remove('away'); canvas.style.visibility = ''; if (lock) restart(); }
+  $('locOk').onclick = () => locDone(true); $('locSkip').onclick = () => locDone(false); $('bLoc').onclick = () => locate(); addEventListener('resize', () => { if (locating) locPick(); });
+  window.__loc = { locate, locDone, get heading() { deviceQuat(qR); vR.set(0, 0, -1).applyQuaternion(qR); return THREE.MathUtils.radToDeg(Math.atan2(vR.x, -vR.z)); } };
   $('mPano').onclick = () => setMode('pano'); $('mCam').onclick = () => setMode('cam');
   $('bAgain').onclick = () => restart();
   // The four call buttons (Damian, 25 Nov 2026: "They don't seem to do anything"): each calls its creature in from far off, so the
   // button lights up from the tap until the creature has gone, one tapped before its creature has loaded is remembered, and in the
   // 360 photo the view swings round to where the fish and the serpent come from.
-  let sporeOn = 0, fishOn = 0, wantSerpent = false, wantMoth = false, turnTo = null;
+  var sporeOn = 0, fishOn = 0, wantSerpent = false, wantMoth = false, wantFish = false, turnTo = null;
   $('bSpore').onclick = () => { sporeOn = time + 5; let n = 0; for (const s of fungi) { if (s.trigger) s.trigger(0.5); if (s.state !== 'hidden' && s.state !== 'rest') { spores.shed(s, 160); n++; } }
     camera.getWorldDirection(tmp); for (let k = 0; k < (n > 3 ? 120 : 420); k++) { const r = 1.5 + Math.random() * 3.5; spores.emit({ x: tmp.x * r + (Math.random() - 0.5) * 3, y: EYE - 0.9 + Math.random() * 2.2, z: tmp.z * r + (Math.random() - 0.5) * 3 }, { x: (Math.random() - 0.5) * 0.2, y: 0.05 + Math.random() * 0.2, z: (Math.random() - 0.5) * 0.2 }, 5, [1.0, 0.92, 0.7], 1); } };
   $('bSerpent').onclick = () => { wantSerpent = true; turnTo = 0.1; };
   $('bMoth').onclick = () => { wantMoth = true; };
-  $('bFish').onclick = () => { planFish(time + 0.3); nextFish = time + 60; fishOn = time + 24; turnTo = 0.05; };
+  $('bFish').onclick = () => { wantFish = true; turnTo = 0.05; };
   function buttons() {
-    if (wantSerpent && serpent) { wantSerpent = false; if (!serpent.active) { serpent.start(); nextSerpent = time + 120; } }
+    // Models never overlap (Damian, 1 Dec 2026): the serpent has the air to itself. It waits for the fish to be gone, the gliders to
+    // be down on their caps and the moth away; while it is out, none of them take off; the fish wait for the serpent in turn.
+    world.hold = wantSerpent || !!(serpent && serpent.active);
+    if (wantSerpent && serpent) { if (serpent.active) wantSerpent = false;
+      else if (time > fishOn && !fish.some(o => o.f.visible) && world.fliers.every(f => { const a = f(); return !a || (a.pts.length === 1 && f.who !== 'moth'); })) { wantSerpent = false; serpent.start(); nextSerpent = time + 120; } }
+    if (wantFish && !world.hold) { wantFish = false; planFish(time + 0.3); nextFish = time + 60; fishOn = time + 24; }
     if (wantMoth && moth) { wantMoth = false; if (!moth.busyNow) moth.visit(time); }
-    $('bSpore').classList.toggle('on', time < sporeOn); $('bFish').classList.toggle('on', time < fishOn || fish.some(o => o.f.visible));
+    $('bSpore').classList.toggle('on', time < sporeOn); $('bFish').classList.toggle('on', wantFish || time < fishOn || fish.some(o => o.f.visible));
     $('bSerpent').classList.toggle('on', wantSerpent || !!(serpent && serpent.active)); $('bMoth').classList.toggle('on', wantMoth || !!(moth && moth.busyNow));
   }
   $('scale').oninput = e => { userScale = +e.target.value; fungi.forEach(s => s.root.scale.setScalar(s.item.scale * userScale)); };
@@ -257,13 +277,13 @@ export async function start() {
     if (ori.on) deviceQuat(camera.quaternion); else camera.rotation.set(pitch, yaw, 0, 'YXZ');
     if (dt > 0) {
       time += dt; kit.tick(time);
-      if (time > nextFish) { planFish(time); nextFish = time + 45 + Math.random() * 20; }
+      if (time > nextFish) { wantFish = true; nextFish = time + 45 + Math.random() * 20; }
       for (const o of fish) { const k = o.curve ? (time - o.t0) / o.dur : -1; if (!(k >= 0 && k <= 1)) { o.f.visible = false; continue; }
         const u = k * k * (3 - 2 * k) * 0.35 + k * 0.65; o.curve.getPoint(u, o.f.position); const air = smooth01((o.f.position.y - WATER_Y) / 1.2);
         o.f.position.y += 0.16 * air * Math.sin(k * 44 + o.t0); o.curve.getPoint(Math.min(1, u + 0.012), tmp); tmp.y += 0.16 * air * Math.sin((k + 0.012) * 44 + o.t0);
         const above = o.f.position.y > WATER_Y, was = o.wet; o.wet = above ? 1 : -1; o.f.visible = above;
         o.f.lookAt(tmp); o.f.rotateZ(0.3 * air * Math.sin(k * 11 + o.t0)); kit.flap(o.f, time, 0.45 + 0.45 * Math.sin(k * 16 + o.t0 + 1.5), 30); }
-      if (serpent) { if (!serpent.active && time > nextSerpent) { serpent.start(); nextSerpent = time + 100 + Math.random() * 40; } serpent.update(dt, time, viewer); }
+      if (serpent) { if (!serpent.active && time > nextSerpent) { wantSerpent = true; nextSerpent = time + 100 + Math.random() * 40; } serpent.update(dt, time, viewer); }
       if (bugs) bugs.update(dt, time);
       if (moth) moth.update(dt, time);
       SUNV.value.copy(SUN_DIR).transformDirection(camera.matrixWorldInverse);

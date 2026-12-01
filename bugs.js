@@ -148,16 +148,16 @@ function partMaterial(prefix, part) {
 
 // who comes, from where (metres along the stepping stones, metres to their right), and when
 const CAST = [
-  { n: 'FrondHopper', s: 3.0, role: 'hopper', from: [-7, 2.5], home: [-1.4, -1.9], arrive: 2, rad: 0.4 },
-  { n: 'ShellWalker', s: 1.8, role: 'crawler', from: [-8, 3], arrive: 4, sp: 0.5, rad: 0.4, len: 0.25, climbs: true, ang: 0.5 },
-  { n: 'FrondHopper', s: 2.7, role: 'hopper', from: [3, 9], home: [0.8, 2.6], arrive: 9, rad: 0.4 },
-  { n: 'SporeGrazer', s: 2.4, role: 'crawler', from: [10, 5.5], arrive: 12, sp: 0.55, rad: 0.4, len: 0.22, climbs: true, ang: -0.5 },
-  { n: 'FrondHopper', s: 2.8, role: 'hopper', from: [9, 5], home: [4.3, 2.6], arrive: 16, rad: 0.4 },
+  { n: 'FrondHopper', s: 3.0, role: 'hopper', from: [-10.5, -0.2], home: [-2.4, -0.4], arrive: 2, rad: 0.4, sep: 0.3 },
+  { n: 'ShellWalker', s: 1.8, role: 'crawler', from: [-11.5, 0.2], arrive: 9, sp: 0.5, rad: 0.4, len: 0.25, climbs: true, ang: 0.5, sep: 0.35 },
+  { n: 'FrondHopper', s: 2.7, role: 'hopper', from: [10.5, 0.3], home: [1.5, 0.6], arrive: 5, rad: 0.4, sep: 0.3 },
+  { n: 'SporeGrazer', s: 2.4, role: 'crawler', from: [11.5, -0.2], arrive: 13, sp: 0.55, rad: 0.4, len: 0.22, climbs: true, ang: -0.5, sep: 0.38 },
+  { n: 'FrondHopper', s: 2.8, role: 'hopper', from: [-12, 0.1], home: [-4.6, 0.3], arrive: 18, rad: 0.4, sep: 0.3 },
   { n: 'GliderShrimp', s: 1.9, role: 'glider', az: 120, arrive: 20 },
-  { n: 'CanopyMantis', s: 2.0, role: 'crawler', from: [11, 0.4], arrive: 24, sp: 0.75, rad: 0.7, len: 0.47, climbs: false, watcher: true },
+  { n: 'CanopyMantis', s: 2.0, role: 'crawler', from: [12.5, 0.2], arrive: 26, sp: 0.75, rad: 0.5, len: 0.47, climbs: false, watcher: true, sep: 0.65 },
   { n: 'GliderShrimp', s: 1.6, role: 'glider', az: 205, arrive: 38 },
 ];
-const CLIMB = [11, 9, 10, 12, 15, 14, 5, 26, 27, 16], LAND = [1, 4, 5, 16, 17, 24, 21, 22];      // fungi (by their place in the layout) worth climbing, and with tops to land on
+const CLIMB = [9], LAND = [1, 4, 5, 16, 17, 24, 21, 22];      // fungi (by their place in the layout) worth climbing, and with tops to land on
 const Y = new THREE.Vector3(0, 1, 0);
 export async function createBugs({ scene, bin, camera, fungi, world: W }) {
   const loader = new GLTFLoader(), lib = {};
@@ -227,21 +227,33 @@ export async function createBugs({ scene, bin, camera, fungi, world: W }) {
   const enter = b => b.from ? ab(b.from[0], b.from[1]) : new THREE.Vector3();
   const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3(), off = new THREE.Vector3();
 
+  // --- keeping apart (Damian, 1 Dec 2026: "models don't overlap each other") ---
+  const onGround = o => o.root.visible && o.role !== 'glider' && o.mode !== 'up' && o.mode !== 'down' && o.mode !== 'perch';
+  /** is the spot P free of every other ground bug, and of where each is heading? */
+  function roomAt(b, P, extra = 0.15) { for (const o of list) { if (o === b || !onGround(o)) continue; const d = b.sep + o.sep + extra;
+      if (Math.hypot(o.pos.x - P.x, o.pos.z - P.z) < d) return false; const g = o.goal; if (g && Math.hypot(g.x - P.x, g.z - P.z) < d) return false; } return true; }
+  /** another ground bug right in front of b? */
+  function blocked(b) { for (const o of list) { if (o === b || !onGround(o)) continue; tmp2.subVectors(o.pos, b.pos).setY(0); const d = tmp2.length(); if (d < b.sep + o.sep + 0.25 && tmp2.dot(b.fwd) > 0.2 * d) return true; } return false; }
   // --- walkers ---
-  function walkTo(b, P, after) { const path = W.findPath(b.pos, P, b.rad); if (!path || path.length < 2) return false; b.path = path; b.seg = 0; b.mode = 'walk'; b.after = after; return true; }
+  function walkTo(b, P, after, reach = 0.25) { const path = W.findPath(b.pos, P, b.rad); if (!path || path.length < 2) return false; const e = path[path.length - 1]; if (Math.hypot(e.x - P.x, e.z - P.z) > reach || !roomAt(b, e)) return false;      // the way must end where it was asked to: no short cut across the long grass
+    b.path = path; b.seg = 0; b.mode = 'walk'; b.after = after; b.goal = e; b.stuck = 0; return true; }
   function crawlerNext(b) {
     if (b.climbs && Math.random() < 0.75) {
       for (const fi of CLIMB.filter(fi => grown(fi) && !busy[fi] && fi !== b.last).sort(() => Math.random() - 0.5)) { const cp = climbPath(fi, b.ang); if (!cp) continue;
-        const base = cp[0].p.clone().addScaledVector(cp[0].ns, 0.3).setY(0); if (!walkTo(b, base, 'up')) continue;
+        const base = cp[0].p.clone().addScaledVector(cp[0].ns, 0.3).setY(0); if (!walkTo(b, base, 'up', 2.6)) continue;
+        { const e = b.path[b.path.length - 1], foot = cp[0].p, n = Math.ceil(Math.hypot(foot.x - e.x, foot.z - e.z) / 0.1); let grass = 0, bad = false;       // the last step to the stem's foot: over bare ground, not through the long grass, and through nothing else
+          for (let i = 1; i < n; i++) { tmp.lerpVectors(e, foot, i / n).setY(0); if (!W.onBare(tmp)) grass++; tmp.y = 0.3; if (W.hit(tmp, 0.3, fi) >= 0) bad = true; }
+          if (bad || grass > 4) { b.mode = 'pause'; b.goal = null; continue; } }     // a stem counts only if bare ground comes within a pace of its foot
         b.path.push(cp[0].p.clone().setY(0)); busy[fi] = b; b.prev = b.last; b.host = fi; b.last = fi; b.cp = cp; return; } }
     for (let k = 0; k < 30; k++) { const a = Math.random() * 6.283, r = 1.9 + Math.random() * 4.5; tmp.set(Math.cos(a) * r, 0, Math.sin(a) * r); if (W.free(tmp, b.rad + 0.1) && walkTo(b, tmp.clone(), 'pause')) return; }
     b.mode = 'pause'; b.t = 3;
   }
   function crawler(b, dt) {
     let moved = 0; b.up.set(0, 1, 0);
-    if (b.mode === 'walk') { let step = b.sp * dt; moved = step;
+    if (b.mode === 'walk' && blocked(b)) { b.stuck += dt; if (b.stuck > 2.5) { if (b.host >= 0) { busy[b.host] = null; b.host = -1; } b.mode = 'pause'; b.t = 0.5 + Math.random(); b.goal = null; } }      // waits for the other to pass; if it does not, goes somewhere else
+    else if (b.mode === 'walk') { let step = b.sp * dt; moved = step; b.stuck = 0;
       while (step > 0 && b.seg < b.path.length - 1) { const to = b.path[b.seg + 1], d = tmp.subVectors(to, b.pos).length(); if (d > 1e-4) b.fwd.copy(tmp).normalize(); if (d <= step) { b.pos.copy(to); step -= d; b.seg++; } else { b.pos.addScaledVector(b.fwd, step); step = 0; } }
-      if (b.seg >= b.path.length - 1) { if (b.after === 'up' && grown(b.host)) { b.mode = 'up'; b.ci = 0; } else { if (b.host >= 0) { busy[b.host] = null; b.host = -1; } b.mode = 'pause'; b.t = 4 + Math.random() * 6; } } }
+      if (b.seg >= b.path.length - 1) { if (b.after === 'up' && grown(b.host)) { b.mode = 'up'; b.ci = 0; } else { if (b.host >= 0) { busy[b.host] = null; b.host = -1; } b.mode = 'pause'; b.t = 4 + Math.random() * 6; } b.goal = null; } }
     else if (b.mode === 'pause') { b.t -= dt; if (b.watcher) { tmp.subVectors(camera.position, b.pos).setY(0).normalize(); b.fwd.lerp(tmp, 1 - Math.exp(-dt * 1.2)).normalize(); } if (b.t <= 0) crawlerNext(b); }
     else if (b.mode === 'up' || b.mode === 'down' || b.mode === 'perch') { const cp = b.cp, last = cp.length - 1;
       if (b.mode === 'up') { b.ci += 0.3 * dt / 0.1; moved = 0.3 * dt; if (b.ci >= last) { b.ci = last; b.mode = 'perch'; b.t = 9 + Math.random() * 12; } }
@@ -260,8 +272,9 @@ export async function createBugs({ scene, bin, camera, fungi, world: W }) {
     if (b.mode === 'sit') { b.t -= dt; if (b.t <= 0) {
         let to = null;
         if (b.path && b.seg < b.path.length - 1) { const nx = b.path[b.seg + 1], d = tmp.subVectors(nx, b.pos).length(); if (d <= 0.6) { to = nx.clone(); b.seg++; } else to = b.pos.clone().addScaledVector(tmp.normalize(), 0.55); }
-        else for (let k = 0; k < 12 && !to; k++) { const a = Math.random() * 6.283, r = 0.3 + Math.random() * 0.5; tmp.set(b.homeP.x + Math.cos(a) * r, 0, b.homeP.z + Math.sin(a) * r); if (W.free(tmp, b.rad) && W.los(b.pos, tmp, b.rad)) to = tmp.clone(); }
-        if (to) { b.from0 = b.pos.clone(); b.to = to; b.k = 0; b.mode = 'hop'; b.fwd.subVectors(to, b.pos).setY(0).normalize(); } else b.t = 1; } }
+        else for (let k = 0; k < 12 && !to; k++) { const a = Math.random() * 6.283, r = 0.3 + Math.random() * 0.5; tmp.set(b.homeP.x + Math.cos(a) * r, 0, b.homeP.z + Math.sin(a) * r); if (W.free(tmp, b.rad) && W.los(b.pos, tmp, b.rad) && roomAt(b, tmp)) to = tmp.clone(); }
+        if (to && !roomAt(b, to, 0.05)) to = null;
+        if (to) { b.from0 = b.pos.clone(); b.to = to; b.goal = to; b.k = 0; b.mode = 'hop'; b.fwd.subVectors(to, b.pos).setY(0).normalize(); } else b.t = 1; } }
     else if (b.mode === 'hop') { b.k = Math.min(1, b.k + dt / 0.5); b.pos.lerpVectors(b.from0, b.to, b.k); b.pos.y = Math.sin(Math.PI * b.k) * 0.28;
       if (b.k >= 1) { b.mode = 'sit'; b.t = b.path && b.seg < b.path.length - 1 ? 0.25 + Math.random() * 0.5 : 1.5 + Math.random() * 4; } }
     basisQuat(b.fwd, b.up, b.qWant);
@@ -269,24 +282,30 @@ export async function createBugs({ scene, bin, camera, fungi, world: W }) {
   // --- gliders: in from the trees; then mostly on the wing, in long easy loops round you between the caps, with short rests on a cap top
   // (Damian, 25 Nov 2026: it "looks great when flying... but does some unrealistic turns and movements... should mostly be flying")
   const flat = new THREE.Vector3(), qb = new THREE.Quaternion(), Z = new THREE.Vector3(0, 0, 1);
-  const openLine = (P, Q) => { const n = Math.ceil(P.distanceTo(Q) / 0.3); for (let i = 1; i < n; i++) { v1.lerpVectors(P, Q, i / n); if (W.hit(v1, 0.8) >= 0 || Math.hypot(v1.x, v1.y - 1.55, v1.z) < 2) return false; } return true; };
+  const openLine = (P, Q) => { const n = Math.ceil(P.distanceTo(Q) / 0.3); for (let i = 1; i < n; i++) { v1.lerpVectors(P, Q, i / n); if (W.hit(v1, 0.8) >= 0 || W.inLane(v1) || Math.hypot(v1.x, v1.y - 1.55, v1.z) < 2) return false; } return true; };
   // One try at a flight each frame (planning a whole flight in one go made the picture stick for a moment on a phone).
+  // the fish's air (a wedge to the north) is shut to gliders: they loop round you the other way and turn back at its edge
+  let wedge = null; const shut = a => { if (!wedge) { wedge = []; for (let i = 0; i < 72; i++) { const q = i / 72 * 6.283; let s = false; for (let r = 3; r <= 10 && !s; r += 0.5) s = W.laneTop(tmp2.set(Math.sin(q) * r, 0, -Math.cos(q) * r)) > 0; wedge.push(s); } }
+    return wedge[((Math.round(a / 6.283 * 72) % 72) + 72) % 72]; };
   function gliderNext(b) {
+    if (W.hold) return false;                                     // the serpent is out, or about to be: stay down
     const from = b.mode === 'wait' ? null : b.pos;
-    if (!b.cand || !b.cand.length) { b.cand = LAND.filter(fi => grown(fi) && !top[fi] && fi !== b.host && landSpot(fi)).sort(() => Math.random() - 0.5); b.k = 0; if (!b.cand.length) return false; }
+    if (!b.cand || !b.cand.length) { b.cand = LAND.filter(fi => grown(fi) && !top[fi] && fi !== b.host && landSpot(fi) && W.laneTop(landSpot(fi).p) < 0).sort(() => Math.random() - 0.5); b.k = 0; if (!b.cand.length) return false; }
     const fi = b.cand[0], sp = landSpot(fi), k = b.k++; if (b.k >= 40 || !grown(fi) || top[fi]) { b.cand.shift(); b.k = 0; if (!grown(fi) || top[fi]) return false; }
-    const B = sp.p.clone().addScaledVector(sp.n, 0.035 * b.s), pts = [], turn = Math.random() < 0.5 ? 1 : -1; let a, A;
+    const B = sp.p.clone().addScaledVector(sp.n, 0.035 * b.s), pts = []; let turn = Math.random() < 0.5 ? 1 : -1, a, A;
     if (!from) { a = THREE.MathUtils.degToRad(b.az + (Math.random() - 0.5) * 50); A = new THREE.Vector3(Math.sin(a) * 26, 9 + Math.random() * 3, -Math.cos(a) * 26); a = Math.atan2(A.x, -A.z); } else { A = from.clone(); a = Math.atan2(A.x, -A.z); }
     pts.push(A);
     const loops = k > 37 ? 0 : k > 32 ? 1 : k > 24 ? 2 : k > 12 ? 3 + Math.floor(Math.random() * 2) : (from ? 5 : 2) + Math.floor(Math.random() * 3), w = [];
-    for (let i = 1; i <= loops; i++) { a += turn * (0.8 + Math.random() * 0.5); for (let q = 0; q < 30; q++) { const a2 = a + (Math.random() - 0.5) * 0.7, r = 3.0 + Math.random() * 6.5; tmp.set(Math.sin(a2) * r, 2.2 + Math.random() * 4.2, -Math.cos(a2) * r); if (W.hit(tmp, 1.1) < 0 && openLine(w[w.length - 1] || (from ? tmp2.copy(A).addScaledVector(Y, 0.9) : tmp), tmp)) { w.push(tmp.clone()); break; } } }
+    for (let i = 1; i <= loops; i++) { const st = 0.8 + Math.random() * 0.5; if (shut(a + turn * st) || shut(a + turn * st * 0.5)) turn = -turn; a += turn * st; if (shut(a)) continue; for (let q = 0; q < 30; q++) { const a2 = a + (Math.random() - 0.5) * 0.7, r = 3.0 + Math.random() * 6.5; tmp.set(Math.sin(a2) * r, 2.2 + Math.random() * 4.2, -Math.cos(a2) * r); if (W.hit(tmp, 1.1) < 0 && !W.inLane(tmp) && openLine(w[w.length - 1] || (from ? tmp2.copy(A).addScaledVector(Y, 0.9) : tmp), tmp)) { w.push(tmp.clone()); break; } } }
     if (w.length < Math.min(loops, 3)) return false;
     const first = w[0] || B, lastW = w[w.length - 1] || A;
     if (from) pts.push(A.clone().addScaledVector(Y, 0.45).addScaledVector(flat.subVectors(first, A).setY(0).normalize(), 0.7));          // it lifts off forward, not straight up
     pts.push(...w);
     pts.push(B.clone().addScaledVector(Y, 0.5).addScaledVector(flat.subVectors(lastW, B).setY(0).normalize(), 0.9));                     // and comes in on a shallow glide
     pts.push(B);
-    const c = W.route(pts, { r: 0.5, hostA: from ? b.host : -1, hostB: fi }); if (!c) return false;
+    const avoid = []; for (const f of W.fliers) { if (f.who === b) continue; const a = f(); if (a) avoid.push(a); }
+    for (const a of avoid) if (a.pts.length === 1 && a.pts[0].distanceTo(B) < a.r + 0.3) return false;
+    const c = W.route(pts, { r: 0.5, hostA: from ? b.host : -1, hostB: fi, avoid }); if (!c) return false;
     if (b.host >= 0) top[b.host] = null; b.prev = b.host; top[fi] = b; b.host = fi; b.spot = sp; b.land = B; b.curve = c; b.u = 0; b.bank = 0; b.yaw0 = null; b.mode = 'fly'; b.cand = null; return true; }
   function glider(b, dt) {
     if (b.mode === 'fly') { const L = b.curve.len, left = (1 - b.u) * L, sp = 0.45 + 2.5 * smooth(0, 2.5, left) * (0.3 + 0.7 * smooth(0, 1.5, b.u * L + 0.3));
@@ -304,14 +323,15 @@ export async function createBugs({ scene, bin, camera, fungi, world: W }) {
   }
   function start(b) {
     if (b.role === 'glider') { b.root.visible = gliderNext(b); if (b.root.visible) { b.curve.getPointAt(0, b.pos); b.curve.getTangentAt(0, b.fwd); b.fwd.setY(0).normalize(); basisQuat(b.fwd, Y, b.q); } return; }
-    b.pos.copy(enter(b)); b.root.visible = true;
+    b.pos.copy(enter(b)); b.root.visible = true; b.born = 0;
     if (b.role === 'hopper') { b.homeP = ab(b.home[0], b.home[1]); b.path = W.findPath(b.pos, b.homeP, b.rad); b.seg = 0; b.mode = 'sit'; b.t = 0; if (b.path) b.pos.copy(b.path[0]); }
     else { b.pos.copy(W.findPath(b.pos, new THREE.Vector3(0, 0, 3), b.rad)?.[0] || b.pos); crawlerNext(b); }
     if (b.path) { b.fwd.subVectors(b.path[1] || b.pos, b.pos).setY(0).normalize(); basisQuat(b.fwd, Y, b.q); }
   }
+  for (const b of list) if (b.role === 'glider') { const f = () => b.mode === 'fly' ? { pts: b.curve.pts, r: 1.4 } : b.mode === 'rest' ? { pts: [b.land], r: 1.4 } : null; f.who = b; W.fliers.push(f); }
   const api = {
     list,
-    reset() { for (const b of list) { b.mode = 'wait'; b.root.visible = false; b.host = -1; b.path = null; b.walk = 0; } for (const k in busy) busy[k] = null; for (const k in top) top[k] = null; },
+    reset() { for (const b of list) { b.mode = 'wait'; b.root.visible = false; b.host = -1; b.path = null; b.walk = 0; b.goal = null; } for (const k in busy) busy[k] = null; for (const k in top) top[k] = null; },
     /** anything touching a fungus it is not standing on (for the checks; should always be empty) */
     clashes() { const out = []; for (const b of list) { if (!b.root.visible) continue; tmp2.copy(b.pos).addScaledVector(b.up, 0.3); const h = W.hit(tmp2, 0.2, b.host); if (h >= 0 && h !== b.last && h !== b.prev) out.push([b.n, b.mode, h, fungi[h].species, +b.pos.x.toFixed(2), +b.pos.y.toFixed(2), +b.pos.z.toFixed(2)]); } return out; },
     update(dt, time) {
@@ -322,6 +342,7 @@ export async function createBugs({ scene, bin, camera, fungi, world: W }) {
         if (b.role === 'crawler') crawler(b, dt); else if (b.role === 'hopper') hopper(b, dt); else glider(b, dt);
         b.q.slerp(b.qWant, 1 - Math.exp(-dt * (b.role === 'glider' ? 3 : 7)));
         b.root.position.copy(b.pos); b.root.quaternion.copy(b.q);
+        if (b.born !== undefined && b.born < 1) { b.born = Math.min(1, b.born + dt / 1.5); b.root.scale.setScalar(b.s * (0.05 + 0.95 * b.born * b.born * (3 - 2 * b.born))); }      // walkers come up out of the grass at the end of the bare ground
         set(b, 'uGait', b.gait); set(b, 'uWalk', b.walk); set(b, 'uCalm', b.mode === 'pause' || b.mode === 'perch' ? 0.6 : 0);
       }
     },
